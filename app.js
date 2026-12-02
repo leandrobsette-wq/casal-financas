@@ -39,7 +39,7 @@
   ];
   const CAT = {};
   for (const g of GROUPS) for (const [id, name] of g.cats) CAT[id] = { id, name, group: g };
-  const KIND_LABEL = { despesa: 'Despesa', receita: 'Receita', guardar: 'Guardado', transf: 'Não conta' };
+  const KIND_LABEL = { despesa: 'Despesa', receita: 'Receita', guardar: 'Investimento', transf: 'Não conta' };
 
   // ---------------- Utilidades ----------------
   const $ = (s, el = document) => el.querySelector(s);
@@ -246,13 +246,21 @@
     const t = totals(S.monthTx);
     const el = $('#home-summary');
     const saldo = t.receita - t.despesa;
+    const invAccs = Object.values(S.accounts).filter(a => a.type === 'aplicacao' && accVisible(a));
+    const invSaldo = invAccs.reduce((a2, x) => a2 + (x.balance || 0), 0);
+    // Alerta de lançamentos repetidos (mesma conta, data, valor e descrição com ids diferentes)
+    const seenD = {}; let dupN = 0;
+    // Iguais vindos da MESMA importação são legítimos (ex.: dois Pix iguais no mesmo dia); de importações diferentes, suspeitos.
+    for (const tx of S.monthTx) { if (tx.manual) continue; const k2 = [tx.account, tx.date, tx.amount, tx.desc].join('|'); (seenD[k2] = seenD[k2] || new Set()).add(tx.importedAt || tx.id); }
+    for (const set of Object.values(seenD)) if (set.size > 1) dupN += set.size - 1;
     el.innerHTML = `
       <div class="kpis">
         <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">Ver lançamentos</span></button>
         <button type="button" class="kpi" data-golist="despesa"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong><span class="kpi-go">Ver lançamentos</span></button>
         <button type="button" class="kpi" data-golist="sobra"><span class="lbl">Sobra do mês</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">Receitas menos despesas</span></button>
-        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Guardado</span><strong class="num">${brl(t.guardar)}</strong><span class="kpi-go">${t.rendaplic ? 'Aplicações renderam ' + brl(t.rendaplic) : 'Ver lançamentos'}</span></button>
+        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go">Saldo aplicado${t.rendaplic ? ' · rendeu ' + brl(t.rendaplic) : ''}${t.guardar ? ' · aportes ' + brl(t.guardar) : ''}</span></button>
       </div>
+      ${dupN ? `<p class="note warn">Atenção: ${dupN} lançamento(s) parecem repetidos (mesma conta, data, valor e descrição). Pode ser legítimo, como duas compras iguais no mesmo dia, mas confira em Lançamentos.</p>` : ''}
       ${t.semcatN ? `<p class="note warn">${t.semcatN} lançamento(s) sem categoria somam ${brl(t.semcat)} e ainda não entram nos totais.</p>` : ''}
       ${t.pend ? `<p class="note">Os totais usam as categorias sugeridas. ${t.pend} lançamento(s) ainda aguardam confirmação.</p>` : ''}
       ${!S.monthTx.length ? `<p class="note">Nenhum lançamento em ${S.month ? monthLabel(S.month) : 'nenhum mês'}. Toque em <b>+</b> para importar os PDFs.</p>` : ''}`;
@@ -328,9 +336,11 @@
     }).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
     const el = $('#list');
     if (!list.length) { el.innerHTML = '<p class="empty">Nenhum lançamento com esse filtro.</p>'; return; }
-    const LBL = { todas: 'Todos os lançamentos', despesa: 'Despesas', receita: 'Receitas', sobra: 'Receitas menos despesas', guardar: 'Guardado e rendimento das aplicações', outros: 'Transferências (não contam)', pendente: 'A conferir' };
+    const LBL = { todas: 'Todos os lançamentos', despesa: 'Despesas', receita: 'Receitas', sobra: 'Receitas menos despesas', guardar: 'Investimento: aportes e rendimento', outros: 'Transferências (não contam)', pendente: 'A conferir' };
     const sum = list.reduce((a, t) => a + t.amount, 0);
-    let html = `<div class="list-total"><span>${esc(LBL[f] || '')} · ${list.length}</span><b class="num">${brl(f === 'despesa' || f === 'guardar' && sum < 0 ? Math.abs(sum) : sum)}</b></div>`, lastD = null;
+    let html = `<div class="list-total"><span>${esc(LBL[f] || '')} · ${list.length}</span><b class="num">${brl(f === 'despesa' || f === 'guardar' && sum < 0 ? Math.abs(sum) : sum)}</b></div>
+      <button type="button" class="linkish" id="copy-list">Copiar esta lista (para conferir ou mandar ao Claude)</button>`, lastD = null;
+    S.lastList = list;
     for (const tx of list) {
       if (tx.date !== lastD) { html += `<h3 class="day">${esc(dayLabel(tx.date))}</h3>`; lastD = tx.date; }
       html += txRow(tx);
@@ -359,7 +369,7 @@
         ${rec.length ? rec.map(x => groupBlock(x, 1)).join('') : '<p class="empty">Sem receitas categorizadas neste mês.</p>'}</section>
       <section class="card"><h2>Fora das despesas</h2>
         <ul class="plain">
-          <li><span>Guardado (aplicação, consórcio)</span><span class="num">${brl(t.guardar)}</span></li>
+          <li><span>Aportes em investimento (aplicação, consórcio)</span><span class="num">${brl(t.guardar)}</span></li>
           <li><span>Rendimento das aplicações (fora da receita)</span><span class="num">${brl(t.rendaplic)}</span></li>
           ${t.fora ? `<li><span>Gastos pagos da aplicação (fora das despesas)</span><span class="num">${brl(t.fora)}</span></li>` : ''}
           <li><span>Transferências e pagamento de fatura</span><span class="num muted">${brl(t.transf)}</span></li>
@@ -508,6 +518,21 @@
     return S.pending.filter(o => o.id !== tx.id && o.key === tx.key && Math.sign(o.amount) === Math.sign(tx.amount) && !isTransf(o.cat));
   }
 
+  // Pendentes importados antes dos nomes estarem cadastrados: corrige a sugestão de Pix entre vocês para transferência.
+  let resuggestRunning = false;
+  async function resuggestTransfers() {
+    if (resuggestRunning || !PEOPLE.length) return;
+    const fix = [];
+    for (const tx of S.pending) {
+      if (isTransf(tx.cat)) continue;
+      const sg = Fin.suggest(tx, { people: PEOPLE, rules: {} });
+      if (isTransf(sg.cat)) fix.push([tx.id, { cat: sg.cat, why: sg.why }]);
+    }
+    if (!fix.length) return;
+    resuggestRunning = true;
+    try { await S.store.updateTxMany(fix); } catch (e) { console.warn(e); } finally { resuggestRunning = false; }
+  }
+
   // ---------------- Transferências: as duas pontas andam juntas ----------------
   const isTransf = cat => !!(cat && CAT[cat] && CAT[cat].group.kind === 'transf');
   const daysApart = (a, b) => Math.abs((new Date(a) - new Date(b)) / 864e5);
@@ -653,7 +678,9 @@
   }
 
   async function doImport() {
-    const btn = $('#imp-go'); btn.disabled = true;
+    const btn = $('#imp-go');
+    if (!PEOPLE.length || PEOPLE.some(p => !p.fullName)) { toast('Cadastre os nomes primeiro (aba Metas > Editar metas e nomes). Sem eles o app não reconhece Pix entre vocês.'); return; }
+    btn.disabled = true;
     const rules = rulesMap();
     let added = 0, skipped = 0, pairedTotal = 0;
     const batchFresh = [];
@@ -832,6 +859,18 @@
 
   function setPerson(p) { S.person = p; ls.set('person', p); render(); }
 
+  function copyList() {
+    const list = S.lastList || [];
+    const lines = list.map(tx => [tx.date.split('-').reverse().join('/'), accOf(tx).name, (tx.amount / 100).toFixed(2).replace('.', ','),
+      catOf(tx) ? catOf(tx).name : 'Sem categoria', tx.status === 'ok' ? 'confirmado' : 'sugerido', tx.desc, tx.id].join(' | '));
+    const txt = `${S.month} · ${list.length} lançamentos\n` + lines.join('\n');
+    const done = () => toast('Lista copiada');
+    try { navigator.clipboard.writeText(txt).then(done, () => fallbackCopy(txt)); } catch (e) { fallbackCopy(txt); }
+  }
+  function fallbackCopy(txt) {
+    openSheet(`<h2 class="sheet-title">Copie o texto</h2><textarea class="search" rows="12" id="copy-ta" readonly></textarea>`, body => { const ta = $('#copy-ta', body); ta.value = txt; ta.focus(); ta.select(); });
+  }
+
   function openAccPicker() {
     const accs = Object.values(S.accounts).sort((a, b) => (a.owner + a.type + a.name).localeCompare(b.owner + b.type + b.name));
     if (!accs.length) { toast('Importe um extrato primeiro.'); return; }
@@ -861,6 +900,7 @@
       }
       if (t.dataset.person) { setPerson(t.dataset.person); return; }
       if (t.id === 'acc-pick') { openAccPicker(); return; }
+      if (t.id === 'copy-list') { copyList(); return; }
       if (t.dataset.goperson) { openAccount(t.dataset.goperson); return; }
       if (t.dataset.tab) { S.tab = t.dataset.tab; render(); window.scrollTo(0, 0); return; }
       if (t.dataset.filter) { S.txFilter = t.dataset.filter; renderList(); return; }
@@ -966,7 +1006,7 @@
     });
     S.store.subscribeRules(list => { S.rules = {}; list.forEach(r => { S.rules[r.id || Fin.hash(r.key)] = r; }); });
     S.store.subscribeAccounts(list => { S.accounts = {}; list.forEach(a => { S.accounts[a.id] = a; }); render(); });
-    S.store.subscribePending(list => { S.pending = list; render(); });
+    S.store.subscribePending(list => { S.pending = list; render(); resuggestTransfers(); });
     let firstMeta = true;
     S.store.subscribeMeta(m => {
       S.months = (m && m.months) || [];
