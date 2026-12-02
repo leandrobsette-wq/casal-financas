@@ -289,11 +289,11 @@
     const el = $('#home-summary');
     // Saldo nas contas: soma dos saldos finais das contas de movimentação (sem PicPay e sem cartão)
     const movAccs = Object.values(S.accounts).filter(a => a.type !== 'aplicacao' && a.type !== 'cartao' && a.type !== 'dinheiro' && accVisible(a));
-    let saldo = 0, semExtrato = 0;
+    let saldo = 0; const semExtrato = [];
     for (const a of movAccs) {
       const st = a.statements && a.statements[S.month];
       if (st && typeof st.closing === 'number') saldo += st.closing;
-      else { saldo += a.balance || 0; semExtrato++; }
+      else { saldo += a.balance || 0; semExtrato.push(accName(a)); }
     }
     // Alerta: saldo menor que ~1 semana de gastos (25% das despesas do mês), ou o valor fixo em config.alertaSaldo (centavos).
     const limite = S.config && S.config.alertaSaldo > 0 ? S.config.alertaSaldo : Math.round(t.despesa * ALERTA_PCT);
@@ -309,8 +309,8 @@
       <div class="kpis">
         <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">${t.extra ? 'inclui ' + brl(t.extra) + ' de 13º/bônus' : 'Ver lançamentos'}</span></button>
         <button type="button" class="kpi" data-golist="despesa"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong><span class="kpi-go">Ver lançamentos</span></button>
-        <button type="button" class="kpi ${saldoCls === 'alerta' ? 'kpi-alerta' : ''}" data-goaccounts="1"><span class="lbl">Saldo</span><strong class="num ${saldoCls}">${saldo < 0 ? '-' + brl(-saldo) : brl(saldo)}</strong><span class="kpi-go">${saldoCls === 'alerta' ? 'Abaixo do alerta de ' + brl0(limite) + ' (' + Math.round(ALERTA_PCT * 100) + '% das despesas do mês)' : 'Saldo final de ' + movAccs.length + ' conta(s), sem PicPay'}${semExtrato ? ' · ' + semExtrato + ' sem extrato do mês' : ''}</span></button>
-        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go">Saldo aplicado${t.paraInvest ? ' · entrou ' + brl(t.paraInvest) : ''}${t.rendaplic ? ' · rendeu ' + brl(t.rendaplic) : ''}${t.guardar ? ' · aportes ' + brl(t.guardar) : ''}</span></button>
+        <button type="button" class="kpi ${saldoCls === 'alerta' ? 'kpi-alerta' : ''}" data-goaccounts="1"><span class="lbl">Saldo</span><strong class="num ${saldoCls}">${saldo < 0 ? '-' + brl(-saldo) : brl(saldo)}</strong><span class="kpi-go">${semExtrato.length ? 'Falta extrato do mês: ' + esc(semExtrato.join(', ')) : 'Extratos do mês completos'}</span></button>
+        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go kpi-lines"><span>Saldo aplicado: ${brl(t.paraInvest)}</span><span>Rendeu ${brl(t.rendaplic)}</span></span></button>
       </div>
       ${dupN ? `<p class="note warn">Atenção: ${dupN} lançamento(s) parecem repetidos (mesma conta, data, valor e descrição). Pode ser legítimo, como duas compras iguais no mesmo dia, mas confira em Lançamentos.</p>` : ''}
       ${t.semcatN ? `<p class="note warn">${t.semcatN} lançamento(s) sem categoria somam ${brl(t.semcat)} e ainda não entram nos totais.</p>` : ''}
