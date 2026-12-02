@@ -14,6 +14,29 @@
     OWNERS = { casal: 'Conjunta' };
     PEOPLE.forEach(p => { OWNERS[p.id] = p.name; });
     GOALS = (cfg && cfg.goals) || [];
+    applyCustomCats();
+  }
+  // Categorias criadas pelo casal ficam em config/app (customCats) e entram no fim do grupo escolhido.
+  function applyCustomCats() {
+    for (const c of ((S.config && S.config.customCats) || [])) {
+      const g = GROUPS.find(x => x.id === c.group);
+      if (!g || CAT[c.id]) continue;
+      g.cats.push([c.id, c.name]);
+      CAT[c.id] = { id: c.id, name: c.name, group: g, custom: true };
+    }
+  }
+  async function createCat(groupId, name) {
+    name = String(name || '').trim().slice(0, 40);
+    if (!name) return null;
+    const g = GROUPS.find(x => x.id === groupId); if (!g) return null;
+    const exist = g.cats.find(([, n]) => Fin.semAcento(n).toLowerCase() === Fin.semAcento(name).toLowerCase());
+    if (exist) return exist[0];
+    const id = 'u-' + Fin.semAcento(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) + '-' + Date.now().toString(36).slice(-4);
+    const cfg = Object.assign({}, S.config || {});
+    cfg.customCats = [...(cfg.customCats || []), { id, group: groupId, name }];
+    await S.store.setConfig(cfg);
+    S.config = cfg; applyCustomCats();
+    return id;
   }
   const ACC_TYPES = { corrente: 'Conta corrente', cartao: 'Cartão de crédito', aplicacao: 'Aplicação', dinheiro: 'Dinheiro' };
 
@@ -30,7 +53,7 @@
     { id: 'servicos', name: 'Contas e assinaturas', kind: 'despesa', hue: 200, cats: [['celular', 'Celular'], ['software', 'Apps, software e IA']] },
     { id: 'financeiro', name: 'Impostos e encargos', kind: 'despesa', hue: 5, cats: [['tarifas', 'Juros, IOF e tarifas'], ['impostos', 'Impostos e taxas'], ['seguros', 'Seguros']] },
     { id: 'compromissos', name: 'Empréstimos e consórcios', kind: 'despesa', hue: 15, cats: [['consorcio', 'Consórcio'], ['emprestimos', 'Empréstimos e financiamentos']] },
-    { id: 'familia', name: 'Família e doações', kind: 'despesa', hue: 45, cats: [['ajuda-familia', 'Ajuda a familiares'], ['doacoes', 'Doações']] },
+    { id: 'familia', name: 'Família e doações', kind: 'despesa', hue: 45, cats: [['ajuda-familia', 'Ajuda a familiares'], ['luma', 'Luma'], ['doacoes', 'Doações']] },
     { id: 'outros', name: 'Outras despesas', kind: 'despesa', hue: 220, cats: [['outros', 'Outros gastos'], ['estorno', 'Estornos e créditos']] },
     { id: 'trabalho', name: 'Renda do trabalho', kind: 'receita', hue: 145, cats: [['salario', 'Salário'], ['decimo', '13º salário'], ['beneficios', 'Férias e bônus'], ['servicos', 'Serviços prestados'], ['extra', 'Renda extra']] },
     { id: 'rendimentos', name: 'Rendimentos', kind: 'receita', hue: 160, cats: [['rendimentos', 'Rendimento de aplicações'], ['cashback', 'Cashback']] },
@@ -45,6 +68,8 @@
   // ---------------- Utilidades ----------------
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ICON_ADD = '<svg class="ic-add" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.5v7M4.5 8h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  const ALERTA_PCT = 0.25;
   const brl = c => (c < 0 ? '−' : '') + 'R$ ' + (Math.abs(c) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const brl0 = c => (c < 0 ? '−' : '') + 'R$ ' + Math.round(Math.abs(c) / 100).toLocaleString('pt-BR');
   const MES_NOME = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -270,6 +295,9 @@
       if (st && typeof st.closing === 'number') saldo += st.closing;
       else { saldo += a.balance || 0; semExtrato++; }
     }
+    // Alerta: saldo menor que ~1 semana de gastos (25% das despesas do mês), ou o valor fixo em config.alertaSaldo (centavos).
+    const limite = S.config && S.config.alertaSaldo > 0 ? S.config.alertaSaldo : Math.round(t.despesa * ALERTA_PCT);
+    const saldoCls = saldo < 0 ? 'neg' : (limite > 0 && saldo < limite ? 'alerta' : 'pos');
     const invAccs = Object.values(S.accounts).filter(a => a.type === 'aplicacao' && accVisible(a));
     const invSaldo = invAccs.reduce((a2, x) => a2 + (x.balance || 0), 0);
     // Alerta de lançamentos repetidos (mesma conta, data, valor e descrição com ids diferentes)
@@ -281,7 +309,7 @@
       <div class="kpis">
         <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">${t.extra ? 'inclui ' + brl(t.extra) + ' de 13º/bônus' : 'Ver lançamentos'}</span></button>
         <button type="button" class="kpi" data-golist="despesa"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong><span class="kpi-go">Ver lançamentos</span></button>
-        <button type="button" class="kpi" data-goaccounts="1"><span class="lbl">Saldo nas contas</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">Saldo final de ${movAccs.length} conta(s), sem PicPay${semExtrato ? ' · ' + semExtrato + ' sem extrato do mês' : ''}</span></button>
+        <button type="button" class="kpi ${saldoCls === 'alerta' ? 'kpi-alerta' : ''}" data-goaccounts="1"><span class="lbl">Saldo</span><strong class="num ${saldoCls}">${saldo < 0 ? '-' + brl(-saldo) : brl(saldo)}</strong><span class="kpi-go">${saldoCls === 'alerta' ? 'Abaixo do alerta de ' + brl0(limite) + ' (' + Math.round(ALERTA_PCT * 100) + '% das despesas do mês)' : 'Saldo final de ' + movAccs.length + ' conta(s), sem PicPay'}${semExtrato ? ' · ' + semExtrato + ' sem extrato do mês' : ''}</span></button>
         <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go">Saldo aplicado${t.paraInvest ? ' · entrou ' + brl(t.paraInvest) : ''}${t.rendaplic ? ' · rendeu ' + brl(t.rendaplic) : ''}${t.guardar ? ' · aportes ' + brl(t.guardar) : ''}</span></button>
       </div>
       ${dupN ? `<p class="note warn">Atenção: ${dupN} lançamento(s) parecem repetidos (mesma conta, data, valor e descrição). Pode ser legítimo, como duas compras iguais no mesmo dia, mas confira em Lançamentos.</p>` : ''}
@@ -533,10 +561,23 @@
       .map(g => ({ g, cats: g.cats.filter(([id]) => catAllowed(id, sign)) })).filter(x => x.cats.length);
     return `<input id="cat-search" class="search" type="search" placeholder="Buscar categoria" autocomplete="off">
       <div class="picker">${gs.map(({ g, cats }) => `<div class="pk-group" data-g="${g.id}"><div class="pk-title">${esc(g.name)} <span>${KIND_LABEL[g.kind]}</span></div>
-        <div class="pk-cats">${cats.map(([id, name]) => `<button type="button" class="pk ${id === selected ? 'sel' : ''}" data-cat="${id}" style="--h:${g.hue}">${esc(name)}</button>`).join('')}</div></div>`).join('')}</div>`;
+        <div class="pk-cats">${cats.map(([id, name]) => `<button type="button" class="pk ${id === selected ? 'sel' : ''}" data-cat="${id}" style="--h:${g.hue}">${esc(name)}</button>`).join('')}<button type="button" class="pk pk-new" data-newcat="${g.id}" style="--h:${g.hue}" aria-label="Nova categoria em ${esc(g.name)}">${ICON_ADD}Nova categoria</button></div></div>`).join('')}</div>`;
   }
   function wirePicker(body, onPick) {
     body.querySelectorAll('[data-cat]').forEach(b => b.addEventListener('click', () => onPick(b.dataset.cat)));
+    body.querySelectorAll('[data-newcat]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      const gid = b.dataset.newcat;
+      const f = document.createElement('form'); f.className = 'pk-newform';
+      f.innerHTML = `<input type="text" maxlength="40" placeholder="Nome da categoria" aria-label="Nome da nova categoria" required><button type="submit" class="btn primary">Criar</button>`;
+      b.replaceWith(f); const inp = f.querySelector('input'); inp.focus();
+      f.addEventListener('submit', async ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const btn = f.querySelector('button'); btn.disabled = true;
+        try { const id = await createCat(gid, inp.value); if (id) { toast('Categoria "' + CAT[id].name + '" criada'); onPick(id); } else btn.disabled = false; }
+        catch (err) { console.warn(err); toast('Não foi possível criar a categoria'); btn.disabled = false; }
+      });
+    }));
     const s = $('#cat-search', body);
     s.addEventListener('input', () => {
       const q = Fin.semAcento(s.value).toLowerCase();

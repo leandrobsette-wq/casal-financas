@@ -190,6 +190,12 @@ nav.tabs button[aria-current="page"] { color: var(--accent); font-weight: 600; }
 .pk-title { font-size: .78rem; font-weight: 600; margin-bottom: 6px; }
 .pk-title span { color: var(--muted); font-weight: 400; margin-left: 4px; }
 .pk-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.pk-new { display: inline-flex; align-items: center; gap: 5px; border-style: dashed; background: transparent; color: var(--muted); }
+.pk-new .ic-add { flex: none; color: hsl(var(--h) 60% 45%); }
+.pk-newform { display: flex; gap: 6px; flex: 1 1 100%; }
+.pk-newform input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line, #ccc); font: inherit; background: transparent; color: inherit; }
+.alerta { color: var(--warn); }
+.kpi.kpi-alerta { background: var(--warn-soft); }
 .pk { border: 1px solid hsl(var(--h) 50% 50% / .35); background: hsl(var(--h) 70% 50% / .08); border-radius: 10px; padding: 7px 10px; font-size: .86rem; text-align: left; }
 .pk.sel { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 10px 16px; font-weight: 600; }
