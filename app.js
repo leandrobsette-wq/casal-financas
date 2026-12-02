@@ -162,7 +162,7 @@
 
   // ---------------- Estado ----------------
   const S = {
-    store: null, me: ls.get('me', null), person: ls.get('person', 'casal'), tab: 'inicio',
+    store: null, me: ls.get('me', null), person: ls.get('person', 'casal'), accSel: ls.get('accSel', []), tab: 'inicio',
     month: ls.get('month', null), monthTx: [], pending: [], rules: {}, accounts: {}, months: [],
     txFilter: 'todas', search: '', rate: ls.get('rate', 4)
   };
@@ -170,7 +170,9 @@
 
   function rulesMap() { const m = {}; for (const r of Object.values(S.rules)) m[r.key] = r.cat; return m; }
   function accOf(tx) { return S.accounts[tx.account] || { name: tx.account, owner: 'casal', type: 'corrente' }; }
-  function visible(tx) { return S.person === 'casal' || accOf(tx).owner === S.person; }
+  function accSelOn() { return S.accSel.filter(id => S.accounts[id]); }
+  function accVisible(a) { const sel = accSelOn(); return (S.person === 'casal' || a.owner === S.person) && (!sel.length || sel.includes(a.id)); }
+  function visible(tx) { const sel = accSelOn(); return (S.person === 'casal' || accOf(tx).owner === S.person) && (!sel.length || sel.includes(tx.account)); }
   function catOf(tx) { return tx.cat ? CAT[tx.cat] : null; }
   function kindOf(tx) { const c = catOf(tx); return c ? c.group.kind : null; }
 
@@ -226,8 +228,11 @@
     const want = ['casal', ...PEOPLE.map(p => p.id)].join(',');
     if (pc.dataset.ids !== want) {
       pc.dataset.ids = want;
-      pc.innerHTML = '<button type="button" data-person="casal">Casal</button>' + PEOPLE.map(p => `<button type="button" data-person="${esc(p.id)}">${esc(p.name)}</button>`).join('');
+      pc.innerHTML = '<button type="button" data-person="casal">Casal</button>' + PEOPLE.map(p => `<button type="button" data-person="${esc(p.id)}">${esc(p.name)}</button>`).join('') + '<button type="button" class="acc-pick" id="acc-pick">Contas</button>';
     }
+    const sel = accSelOn();
+    const ap = $('#acc-pick');
+    if (ap) { ap.textContent = sel.length ? (sel.length === 1 ? S.accounts[sel[0]].name : sel.length + ' contas') : 'Todas as contas'; ap.setAttribute('aria-pressed', String(!!sel.length)); }
     document.querySelectorAll('[data-person]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.person === S.person)));
     const pendN = S.pending.filter(visible).length;
     const badge = $('#queue-badge'); badge.textContent = pendN; badge.hidden = !pendN;
@@ -253,7 +258,7 @@
       ${!S.monthTx.length ? `<p class="note">Nenhum lançamento em ${S.month ? monthLabel(S.month) : 'nenhum mês'}. Toque em <b>+</b> para importar os PDFs.</p>` : ''}`;
 
     // Contas por pessoa e tipo
-    const acc = Object.values(S.accounts);
+    const acc = Object.values(S.accounts).filter(a => !accSelOn().length || accSelOn().includes(a.id));
     const owners = [...PEOPLE.map(p => p.id), 'casal'];
     const box = $('#home-accounts');
     if (!acc.length) { box.innerHTML = '<p class="empty">As contas aparecem aqui depois do primeiro PDF importado.</p>'; }
@@ -370,9 +375,9 @@
   async function renderRecon() {
     const box = $('#recon'); if (!box) return;
     // Evita reler o banco a cada atualização da tela
-    const ckey = [S.month, S.person, S.monthTx.length, S.monthTx.filter(t => t.status === 'ok').length, Object.keys(S.accounts).length].join('|');
+    const ckey = [S.month, S.person, accSelOn().join(','), S.monthTx.length, S.monthTx.filter(t => t.status === 'ok').length, Object.keys(S.accounts).length].join('|');
     if (renderRecon.key === ckey && renderRecon.html) { box.innerHTML = renderRecon.html; return; }
-    const accs = Object.values(S.accounts).filter(a => a.statements && a.statements[S.month] && (S.person === 'casal' || a.owner === S.person));
+    const accs = Object.values(S.accounts).filter(a => a.statements && a.statements[S.month] && accVisible(a));
     if (!accs.length) { box.innerHTML = '<div class="sec-head"><h2>Conferência com os extratos</h2></div><p class="empty">Nenhum extrato deste mês importado com saldo. Importe (ou importe de novo) os PDFs do mês para conferir.</p>'; return; }
     const rows = [];
     for (const a of accs) {
@@ -827,6 +832,22 @@
 
   function setPerson(p) { S.person = p; ls.set('person', p); render(); }
 
+  function openAccPicker() {
+    const accs = Object.values(S.accounts).sort((a, b) => (a.owner + a.type + a.name).localeCompare(b.owner + b.type + b.name));
+    if (!accs.length) { toast('Importe um extrato primeiro.'); return; }
+    const sel = accSelOn();
+    openSheet(`<h2 class="sheet-title">Ver quais contas</h2>
+      <p class="note">Vale para o Início, os Lançamentos e o Resumo. Sem nenhuma marcada, mostra todas.</p>
+      <div class="acc-checks">${accs.map(a => `<label class="check"><input type="checkbox" value="${esc(a.id)}" ${sel.includes(a.id) ? 'checked' : ''}>
+        <span><b>${esc(a.name)}</b><br><small class="muted">${esc(ACC_TYPES[a.type] || '')} · ${esc(OWNERS[a.owner] || '')}</small></span></label>`).join('')}</div>
+      <button type="button" class="btn primary wide" id="acc-apply">Aplicar</button>
+      <button type="button" class="btn wide" id="acc-all">Mostrar todas as contas</button>`, body => {
+      const save = ids => { S.accSel = ids; ls.set('accSel', ids); closeSheet(); render(); };
+      $('#acc-apply', body).addEventListener('click', () => save(Array.from(body.querySelectorAll('input[type=checkbox]:checked')).map(i => i.value)));
+      $('#acc-all', body).addEventListener('click', () => save([]));
+    });
+  }
+
   // ---------------- Eventos ----------------
   function wire() {
     document.addEventListener('click', e => {
@@ -839,6 +860,7 @@
         return;
       }
       if (t.dataset.person) { setPerson(t.dataset.person); return; }
+      if (t.id === 'acc-pick') { openAccPicker(); return; }
       if (t.dataset.goperson) { openAccount(t.dataset.goperson); return; }
       if (t.dataset.tab) { S.tab = t.dataset.tab; render(); window.scrollTo(0, 0); return; }
       if (t.dataset.filter) { S.txFilter = t.dataset.filter; renderList(); return; }
