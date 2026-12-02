@@ -78,6 +78,8 @@
       subscribeMeta: cb => sub(() => cb(data.meta)),
       subscribeConfig: cb => sub(() => cb(data.config || null)),
       async setConfig(c) { data.config = c; save(); },
+      async txByAccount(acc) { return Object.values(data.tx).filter(t => t.account === acc); },
+      async findByAmount(v) { return Object.values(data.tx).filter(t => t.amount === v); },
       async existingIds(acc, month) { return new Set(Object.values(data.tx).filter(t => t.account === acc && t.month === month).map(t => t.id)); },
       async setTxMany(list, onProg) { list.forEach(t => { data.tx[t.id] = t; }); onProg && onProg(list.length); save(); },
       async updateTx(id, patch) { if (data.tx[id]) Object.assign(data.tx[id], patch); save(); },
@@ -122,6 +124,8 @@
       subscribeMeta: cb => watch(db.doc('meta/months'), s => cb(s.exists ? s.data() : { months: [] })),
       subscribeConfig: cb => watch(db.doc('config/app'), s => cb(s.exists ? s.data() : null)),
       async setConfig(c) { await db.doc('config/app').set(c); },
+      async txByAccount(acc) { const s = await db.collection('tx').where('account', '==', acc).limit(1000).get(); return unwrap(s); },
+      async findByAmount(v) { const s = await db.collection('tx').where('amount', '==', v).limit(50).get(); return unwrap(s); },
       async existingIds(acc, month) {
         const s = await db.collection('tx').where('account', '==', acc).where('month', '==', month).limit(1000).get();
         return new Set(s.docs.map(d => d.id));
@@ -179,13 +183,26 @@
   }
 
   // ---------------- Totais ----------------
+  // Como cada lançamento entra nos totais do mês.
+  // Aplicações (PicPay): o que rende lá não é receita do mês nem entra na sobra; vai para "rendeu nas aplicações".
+  // Despesas pagas direto da aplicação contam como despesa só se a configuração mandar (padrão: contam).
+  function countAs(tx) {
+    const k = kindOf(tx);
+    if (!k) return null;
+    const aplic = accOf(tx).type === 'aplicacao';
+    if (aplic && k === 'receita') return 'rendaplic';
+    if (aplic && k === 'despesa' && S.config && S.config.aplicDespesas === false) return 'fora';
+    return k;
+  }
   function totals(list) {
-    const t = { receita: 0, despesa: 0, guardar: 0, transf: 0, semcat: 0, semcatN: 0, pend: 0, byCat: {}, byGroup: {} };
+    const t = { receita: 0, despesa: 0, guardar: 0, transf: 0, rendaplic: 0, fora: 0, semcat: 0, semcatN: 0, pend: 0, byCat: {}, byGroup: {} };
     for (const tx of list) {
       if (!visible(tx)) continue;
       if (tx.status === 'pendente') t.pend++;
-      const k = kindOf(tx);
+      const k = countAs(tx);
       if (!k) { t.semcat += tx.amount; t.semcatN++; continue; }
+      if (k === 'rendaplic') { t.rendaplic += tx.amount; continue; }
+      if (k === 'fora') { t.fora += -tx.amount; continue; }
       if (k === 'despesa') t.despesa += -tx.amount;
       else if (k === 'receita') t.receita += tx.amount;
       else if (k === 'guardar') t.guardar += -tx.amount;
@@ -202,7 +219,7 @@
     $('#month-label').textContent = S.month ? cap(monthLabel(S.month)) : 'Sem dados';
     document.querySelectorAll('[data-person]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.person === S.person)));
     document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === S.tab ? 'page' : 'false'));
-    document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-' + S.tab; });
+    document.querySelectorAll('section.view[id^="view-"]').forEach(v => { v.hidden = v.id !== 'view-' + S.tab; });
     const meP = PEOPLE.find(p => p.id === S.me);
     $('#me-btn').textContent = meP ? 'Você: ' + meP.name : 'Quem é você?';
     const pc = $('#people');
@@ -226,10 +243,10 @@
     const saldo = t.receita - t.despesa;
     el.innerHTML = `
       <div class="kpis">
-        <div class="kpi"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong></div>
-        <div class="kpi"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong></div>
-        <div class="kpi"><span class="lbl">Sobra do mês</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong></div>
-        <div class="kpi"><span class="lbl">Guardado</span><strong class="num">${brl(t.guardar)}</strong></div>
+        <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">Ver lançamentos</span></button>
+        <button type="button" class="kpi" data-golist="despesa"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong><span class="kpi-go">Ver lançamentos</span></button>
+        <button type="button" class="kpi" data-golist="sobra"><span class="lbl">Sobra do mês</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">Receitas menos despesas</span></button>
+        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Guardado</span><strong class="num">${brl(t.guardar)}</strong><span class="kpi-go">${t.rendaplic ? 'Aplicações renderam ' + brl(t.rendaplic) : 'Ver lançamentos'}</span></button>
       </div>
       ${t.semcatN ? `<p class="note warn">${t.semcatN} lançamento(s) sem categoria somam ${brl(t.semcat)} e ainda não entram nos totais.</p>` : ''}
       ${t.pend ? `<p class="note">Os totais usam as categorias sugeridas. ${t.pend} lançamento(s) ainda aguardam confirmação.</p>` : ''}
@@ -294,17 +311,21 @@
     const f = S.txFilter, q = Fin.semAcento(S.search).toLowerCase();
     document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === f)));
     let list = S.monthTx.filter(visible).filter(tx => {
-      const k = kindOf(tx);
+      const k = countAs(tx);
       if (f === 'despesa' && k !== 'despesa') return false;
       if (f === 'receita' && k !== 'receita') return false;
-      if (f === 'outros' && !(k === 'transf' || k === 'guardar')) return false;
+      if (f === 'sobra' && !(k === 'receita' || k === 'despesa')) return false;
+      if (f === 'guardar' && !(k === 'guardar' || k === 'rendaplic')) return false;
+      if (f === 'outros' && !(k === 'transf' || k === 'fora')) return false;
       if (f === 'pendente' && tx.status !== 'pendente') return false;
       if (q && !Fin.semAcento(tx.desc + ' ' + (catOf(tx) ? catOf(tx).name : '')).toLowerCase().includes(q)) return false;
       return true;
     }).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
     const el = $('#list');
     if (!list.length) { el.innerHTML = '<p class="empty">Nenhum lançamento com esse filtro.</p>'; return; }
-    let html = '', lastD = null;
+    const LBL = { todas: 'Todos os lançamentos', despesa: 'Despesas', receita: 'Receitas', sobra: 'Receitas menos despesas', guardar: 'Guardado e rendimento das aplicações', outros: 'Transferências (não contam)', pendente: 'A conferir' };
+    const sum = list.reduce((a, t) => a + t.amount, 0);
+    let html = `<div class="list-total"><span>${esc(LBL[f] || '')} · ${list.length}</span><b class="num">${brl(f === 'despesa' || f === 'guardar' && sum < 0 ? Math.abs(sum) : sum)}</b></div>`, lastD = null;
     for (const tx of list) {
       if (tx.date !== lastD) { html += `<h3 class="day">${esc(dayLabel(tx.date))}</h3>`; lastD = tx.date; }
       html += txRow(tx);
@@ -334,11 +355,62 @@
       <section class="card"><h2>Fora das despesas</h2>
         <ul class="plain">
           <li><span>Guardado (aplicação, consórcio)</span><span class="num">${brl(t.guardar)}</span></li>
+          <li><span>Rendimento das aplicações (fora da receita)</span><span class="num">${brl(t.rendaplic)}</span></li>
+          ${t.fora ? `<li><span>Gastos pagos da aplicação (fora das despesas)</span><span class="num">${brl(t.fora)}</span></li>` : ''}
           <li><span>Transferências e pagamento de fatura</span><span class="num muted">${brl(t.transf)}</span></li>
           ${t.semcatN ? `<li><span>Sem categoria (${t.semcatN})</span><span class="num">${brl(t.semcat)}</span></li>` : ''}
         </ul>
         <p class="note">Transferências entre vocês, Pix para o PicPay e pagamento de fatura não contam como gasto. O gasto do cartão aparece compra por compra, pela fatura.</p>
-      </section>`;
+      </section>
+      <section class="card" id="recon"><div class="sec-head"><h2>Conferência com os extratos</h2></div><p class="note">Calculando…</p></section>`;
+    renderRecon();
+  }
+
+  // Saldo inicial + entradas - saídas = saldo final, com os lançamentos que estão no app, comparado ao extrato.
+  async function renderRecon() {
+    const box = $('#recon'); if (!box) return;
+    // Evita reler o banco a cada atualização da tela
+    const ckey = [S.month, S.person, S.monthTx.length, S.monthTx.filter(t => t.status === 'ok').length, Object.keys(S.accounts).length].join('|');
+    if (renderRecon.key === ckey && renderRecon.html) { box.innerHTML = renderRecon.html; return; }
+    const accs = Object.values(S.accounts).filter(a => a.statements && a.statements[S.month] && (S.person === 'casal' || a.owner === S.person));
+    if (!accs.length) { box.innerHTML = '<div class="sec-head"><h2>Conferência com os extratos</h2></div><p class="empty">Nenhum extrato deste mês importado com saldo. Importe (ou importe de novo) os PDFs do mês para conferir.</p>'; return; }
+    const rows = [];
+    for (const a of accs) {
+      const st = a.statements[S.month];
+      let txs = [];
+      try { txs = await S.store.txByAccount(a.id); } catch (e) { console.warn(e); }
+      if (a.type === 'cartao') {
+        const its = txs.filter(t => t.month === S.month && !/PAGTO|PAGAMENTO/i.test(t.desc));
+        const got = -its.reduce((s2, t) => s2 + t.amount, 0);
+        rows.push({ a, kind: 'cartao', st, got, n: its.length, ok: got === st.closing });
+      } else {
+        const its = txs.filter(t => t.date >= st.from && t.date <= st.to);
+        const ent = its.filter(t => t.amount > 0).reduce((s2, t) => s2 + t.amount, 0);
+        const sai = -its.filter(t => t.amount < 0).reduce((s2, t) => s2 + t.amount, 0);
+        const fim = st.opening + ent - sai;
+        rows.push({ a, kind: 'conta', st, ent, sai, fim, n: its.length, ok: fim === st.closing });
+      }
+    }
+    if (!$('#recon')) return;
+    const d = s2 => s2.split('-').reverse().join('/');
+    $('#recon').innerHTML = `<div class="sec-head"><h2>Conferência com os extratos</h2><span class="${rows.every(r => r.ok) ? 'okmark' : 'alert'}">${rows.every(r => r.ok) ? 'Tudo bate' : 'Há diferença'}</span></div>
+      ${rows.map(r => r.kind === 'cartao' ? `<div class="recon ${r.ok ? '' : 'bad'}">
+          <div class="recon-head"><b>${esc(r.a.name)}</b><span>${r.ok ? '✓ bate' : '✗ não bate'}</span></div>
+          <div class="recon-sub">Fatura com vencimento em ${d(r.st.to)} · ${r.n} lançamentos</div>
+          <ul class="plain"><li><span>Compras e encargos menos créditos, no app</span><span class="num">${brl(r.got)}</span></li>
+          <li><span>Total da fatura no PDF</span><span class="num">${brl(r.st.closing)}</span></li>
+          ${r.ok ? '' : `<li class="neg"><span>Diferença</span><span class="num">${brl(r.got - r.st.closing)}</span></li>`}</ul></div>`
+        : `<div class="recon ${r.ok ? '' : 'bad'}">
+          <div class="recon-head"><b>${esc(r.a.name)}</b><span>${r.ok ? '✓ bate' : '✗ não bate'}</span></div>
+          <div class="recon-sub">Extrato de ${d(r.st.from)} a ${d(r.st.to)} · ${r.n} lançamentos</div>
+          <ul class="plain"><li><span>Saldo inicial (extrato)</span><span class="num">${brl(r.st.opening)}</span></li>
+          <li><span>+ Entradas no app</span><span class="num pos">${brl(r.ent)}</span></li>
+          <li><span>− Saídas no app</span><span class="num neg">${brl(r.sai)}</span></li>
+          <li><span>= Saldo final calculado</span><span class="num"><b>${brl(r.fim)}</b></span></li>
+          <li><span>Saldo final no extrato</span><span class="num">${brl(r.st.closing)}</span></li>
+          ${r.ok ? '' : `<li class="neg"><span>Diferença</span><span class="num">${brl(r.fim - r.st.closing)}</span></li>`}</ul></div>`).join('')}
+      <p class="note">Entradas e saídas incluem transferências, porque elas mexem no saldo da conta, mesmo não contando como receita ou despesa.</p>`;
+    renderRecon.key = ckey; renderRecon.html = $('#recon').innerHTML;
   }
 
   // ---------------- Metas ----------------
@@ -428,20 +500,45 @@
   }
 
   function similarPending(tx) {
-    return S.pending.filter(o => o.id !== tx.id && o.key === tx.key && Math.sign(o.amount) === Math.sign(tx.amount));
+    return S.pending.filter(o => o.id !== tx.id && o.key === tx.key && Math.sign(o.amount) === Math.sign(tx.amount) && !isTransf(o.cat));
+  }
+
+  // ---------------- Transferências: as duas pontas andam juntas ----------------
+  const isTransf = cat => !!(cat && CAT[cat] && CAT[cat].group.kind === 'transf');
+  const daysApart = (a, b) => Math.abs((new Date(a) - new Date(b)) / 864e5);
+  function partnerOf(tx, cands) {
+    return cands.filter(c => c.id !== tx.id && c.account !== tx.account && c.amount === -tx.amount &&
+      (!c.pairId || c.pairId === tx.id) && (!c.cat || isTransf(c.cat)) && daysApart(c.date, tx.date) <= 6)
+      .sort((x, y) => daysApart(x.date, tx.date) - daysApart(y.date, tx.date))[0] || null;
+  }
+  async function findPartner(tx) {
+    if (tx.pairId) { const loc = S.pending.concat(S.monthTx).find(t => t.id === tx.pairId); if (loc) return loc; }
+    try { return partnerOf(tx, await S.store.findByAmount(-tx.amount)); } catch (e) { console.warn(e); return null; }
   }
 
   async function confirmTx(tx, cat, alsoSimilar) {
     const by = S.me || null;
     try {
-      await S.store.updateTx(tx.id, { cat, status: 'ok', why: 'Confirmado', by, at: Date.now() });
+      const patchMain = { cat, status: 'ok', why: 'Confirmado', by, at: Date.now() };
+      let partnerMsg = '';
+      if (isTransf(cat)) {
+        const pt = await findPartner(tx);
+        if (pt) {
+          patchMain.pairId = pt.id;
+          await S.store.updateTx(pt.id, { cat, status: 'ok', pairId: tx.id, why: 'Conciliado pela outra ponta', by, at: Date.now() });
+          partnerMsg = ' · outra ponta conciliada (' + (accOf(pt).name || '') + ')';
+        }
+      } else if (tx.pairId) {
+        await S.store.updateTx(tx.pairId, { pairId: null }); patchMain.pairId = null;
+      }
+      await S.store.updateTx(tx.id, patchMain);
       if (tx.key) await S.store.setRule(Fin.hash(tx.key), { key: tx.key, cat, by, at: Date.now() });
       const sim = similarPending(tx);
       if (sim.length) {
         const patch = alsoSimilar ? { cat, status: 'ok', why: 'Confirmado em grupo', by, at: Date.now() } : { cat, why: 'Aprendido com lançamentos anteriores' };
         await S.store.updateTxMany(sim.map(o => [o.id, patch]));
       }
-      toast(alsoSimilar && sim.length ? `${CAT[cat].name}: ${sim.length + 1} lançamentos confirmados` : `Confirmado como ${CAT[cat].name}`);
+      toast((alsoSimilar && sim.length ? `${CAT[cat].name}: ${sim.length + 1} lançamentos confirmados` : `Confirmado como ${CAT[cat].name}`) + partnerMsg);
     } catch (e) { console.error(e); toast('Não foi possível salvar. Verifique a conexão e tente de novo.'); }
   }
 
@@ -553,7 +650,8 @@
   async function doImport() {
     const btn = $('#imp-go'); btn.disabled = true;
     const rules = rulesMap();
-    let added = 0, skipped = 0;
+    let added = 0, skipped = 0, pairedTotal = 0;
+    const batchFresh = [];
     const meta = { months: (S.months || []).slice() };
     try {
       for (const p of pending) {
@@ -565,6 +663,15 @@
           holder: r.holder || '', balance: r.balance, balanceDate: r.period ? r.period.to : today()
         };
         if (prev && prev.balanceDate && acc.balanceDate < prev.balanceDate) { acc.balance = prev.balance; acc.balanceDate = prev.balanceDate; }
+        // Guarda o extrato do mês (saldo inicial e final) para a conferência
+        acc.statements = Object.assign({}, prev && prev.statements);
+        if (r.balance != null && r.period) {
+          const sumAll = r.txs.reduce((a2, t) => a2 + t.amount, 0);
+          const stKey = r.type === 'cartao' ? (r.due || r.period.to).slice(0, 7) : r.period.from.slice(0, 7);
+          acc.statements[stKey] = r.type === 'cartao'
+            ? { from: r.period.from, to: r.period.to, closing: -r.balance, kind: 'fatura' }
+            : { from: r.period.from, to: r.period.to, opening: r.balance - sumAll, closing: r.balance, kind: 'extrato' };
+        }
         await S.store.setAccount(accId, acc);
         S.accounts[accId] = acc;
         // ids estáveis: mesma linha importada duas vezes não duplica
@@ -586,6 +693,20 @@
         for (const m of months) (await S.store.existingIds(accId, m)).forEach(id => exist.add(id));
         const fresh = txs.filter(t => !exist.has(t.id));
         skipped += txs.length - fresh.length;
+        // Transferência cuja outra ponta já está no app: entra conciliada e não vai para a fila
+        let paired = 0;
+        for (const t of fresh) {
+          if (!isTransf(t.cat)) continue;
+          const local = batchFresh.filter(o => o.account !== t.account);
+          let pt = partnerOf(t, local);
+          if (!pt) { try { pt = partnerOf(t, await S.store.findByAmount(-t.amount)); } catch (e) { pt = null; } }
+          if (!pt) continue;
+          t.pairId = pt.id; pt.pairId = t.id;
+          if (pt.status === 'ok') { t.cat = pt.cat; t.status = 'ok'; t.why = 'Conciliado pela outra ponta'; paired++; }
+          await S.store.updateTx(pt.id, { pairId: t.id });
+        }
+        pairedTotal += paired;
+        batchFresh.push(...fresh);
         btn.textContent = `Salvando ${r.bankName}…`;
         await S.store.setTxMany(fresh, d => { btn.textContent = `Salvando ${r.bankName}: ${d}/${fresh.length}`; });
         added += fresh.length;
@@ -598,7 +719,7 @@
       const top = Object.entries(busiest).sort((a, b) => b[1] - a[1])[0];
       if (top) setMonth(top[0]);
       S.tab = 'inicio'; render();
-      toast(`${added} lançamentos na fila` + (skipped ? ` · ${skipped} já existiam` : ''));
+      toast(`${added - pairedTotal} lançamentos na fila` + (pairedTotal ? ` · ${pairedTotal} transferências já conciliadas` : '') + (skipped ? ` · ${skipped} já existiam` : ''));
     } catch (e) {
       console.error(e);
       btn.disabled = false; btn.textContent = 'Tentar de novo';
@@ -721,6 +842,7 @@
       if (t.dataset.goperson) { openAccount(t.dataset.goperson); return; }
       if (t.dataset.tab) { S.tab = t.dataset.tab; render(); window.scrollTo(0, 0); return; }
       if (t.dataset.filter) { S.txFilter = t.dataset.filter; renderList(); return; }
+      if (t.dataset.golist) { S.txFilter = t.dataset.golist; S.search = ''; const se = $('#tx-search'); if (se) se.value = ''; S.tab = 'lanc'; render(); window.scrollTo(0, 0); return; }
       if (t.dataset.tx) { openTx(t.dataset.tx); return; }
     });
     document.addEventListener('keydown', e => {
