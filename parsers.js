@@ -337,7 +337,8 @@
     // 5) Palavras-chave
     for (const [re, cat] of KEYWORDS) if (re.test(desc)) return { cat, why: 'Palavra-chave' };
     // 6) Pix recebido de terceiros: provável reembolso/divisão de conta
-    if (tx.amount > 0 && /PIX RECEBIDO/.test(kl)) return { cat: 'reembolsos', why: 'Pix recebido de terceiro' };
+    if (tx.amount > 0 && /PIX RECEBIDO/.test(kl)) return { cat: 'outras-rec', why: 'Pix recebido de terceiro (todo recebimento é receita)' };
+    if (tx.amount > 0) return { cat: 'outras-rec', why: 'Recebimento (todo recebimento é receita)' };
     return { cat: null, why: '' };
   }
 

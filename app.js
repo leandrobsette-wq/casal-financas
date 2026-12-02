@@ -203,8 +203,10 @@
   // Despesas pagas direto da aplicação contam como despesa só se a configuração mandar (padrão: contam).
   function countAs(tx) {
     const k = kindOf(tx);
-    if (!k) return null;
     const aplic = accOf(tx).type === 'aplicacao';
+    // Regra do casal: todo recebimento numa conta de movimentação é receita, mesmo sem categoria.
+    // Só não é receita o que for transferência (entre as contas de vocês dois ou resgate do PicPay).
+    if (!k) return tx.amount > 0 && !aplic && accOf(tx).type !== 'cartao' ? 'receita' : null;
     if (aplic && k === 'receita') return 'rendaplic';
     if (aplic && k === 'despesa' && S.config && S.config.aplicDespesas === false) return 'fora';
     return k;
@@ -260,7 +262,14 @@
   function renderHome() {
     const t = totals(S.monthTx);
     const el = $('#home-summary');
-    const saldo = t.receita - t.despesa;
+    // Saldo nas contas: soma dos saldos finais das contas de movimentação (sem PicPay e sem cartão)
+    const movAccs = Object.values(S.accounts).filter(a => a.type !== 'aplicacao' && a.type !== 'cartao' && a.type !== 'dinheiro' && accVisible(a));
+    let saldo = 0, semExtrato = 0;
+    for (const a of movAccs) {
+      const st = a.statements && a.statements[S.month];
+      if (st && typeof st.closing === 'number') saldo += st.closing;
+      else { saldo += a.balance || 0; semExtrato++; }
+    }
     const invAccs = Object.values(S.accounts).filter(a => a.type === 'aplicacao' && accVisible(a));
     const invSaldo = invAccs.reduce((a2, x) => a2 + (x.balance || 0), 0);
     // Alerta de lançamentos repetidos (mesma conta, data, valor e descrição com ids diferentes)
@@ -272,8 +281,8 @@
       <div class="kpis">
         <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">${t.extra ? 'inclui ' + brl(t.extra) + ' de 13º/bônus' : 'Ver lançamentos'}</span></button>
         <button type="button" class="kpi" data-golist="despesa"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong><span class="kpi-go">Ver lançamentos</span></button>
-        <button type="button" class="kpi" data-golist="sobra"><span class="lbl">Sobra do mês</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">${t.paraInvest > 0 ? 'entrou no investimento: ' + brl(t.paraInvest) : 'Receitas menos despesas'}</span></button>
-        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go">Saldo aplicado${t.rendaplic ? ' · rendeu ' + brl(t.rendaplic) : ''}${t.guardar ? ' · aportes ' + brl(t.guardar) : ''}</span></button>
+        <button type="button" class="kpi" data-goaccounts="1"><span class="lbl">Saldo nas contas</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">Saldo final de ${movAccs.length} conta(s), sem PicPay${semExtrato ? ' · ' + semExtrato + ' sem extrato do mês' : ''}</span></button>
+        <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go">Saldo aplicado${t.paraInvest ? ' · entrou ' + brl(t.paraInvest) : ''}${t.rendaplic ? ' · rendeu ' + brl(t.rendaplic) : ''}${t.guardar ? ' · aportes ' + brl(t.guardar) : ''}</span></button>
       </div>
       ${dupN ? `<p class="note warn">Atenção: ${dupN} lançamento(s) parecem repetidos (mesma conta, data, valor e descrição). Pode ser legítimo, como duas compras iguais no mesmo dia, mas confira em Lançamentos.</p>` : ''}
       ${t.semcatN ? `<p class="note warn">${t.semcatN} lançamento(s) sem categoria somam ${brl(t.semcat)} e ainda não entram nos totais.</p>` : ''}
@@ -342,7 +351,6 @@
       const k = countAs(tx);
       if (f === 'despesa' && k !== 'despesa') return false;
       if (f === 'receita' && k !== 'receita') return false;
-      if (f === 'sobra' && !(k === 'receita' || k === 'despesa')) return false;
       if (f === 'guardar' && !(k === 'guardar' || k === 'rendaplic')) return false;
       if (f === 'outros' && !(k === 'transf' || k === 'fora')) return false;
       if (f === 'pendente' && tx.status !== 'pendente') return false;
@@ -351,7 +359,7 @@
     }).sort((a, b) => { const x = listDate(a), y = listDate(b); return x < y ? 1 : x > y ? -1 : 0; });
     const el = $('#list');
     if (!list.length) { el.innerHTML = '<p class="empty">Nenhum lançamento com esse filtro.</p>'; return; }
-    const LBL = { todas: 'Todos os lançamentos', despesa: 'Despesas', receita: 'Receitas', sobra: 'Receitas menos despesas', guardar: 'Investimento: aportes e rendimento', outros: 'Transferências (não contam)', pendente: 'A conferir' };
+    const LBL = { todas: 'Todos os lançamentos', despesa: 'Despesas', receita: 'Receitas', guardar: 'Investimento: aportes e rendimento', outros: 'Transferências (não contam)', pendente: 'A conferir' };
     const sum = list.reduce((a, t) => a + t.amount, 0);
     let html = `<div class="list-total"><span>${esc(LBL[f] || '')} · ${list.length}</span><b class="num">${brl(f === 'despesa' || f === 'guardar' && sum < 0 ? Math.abs(sum) : sum)}</b></div>
       <button type="button" class="linkish" id="copy-list">Copiar esta lista (para conferir ou mandar ao Claude)</button>`, lastD = null;
@@ -478,7 +486,7 @@
       <section class="card verdict ${totalPmt > sobra ? 'bad' : ''}">
         <span class="lbl">Para cumprir as quatro metas no prazo</span>
         <strong class="big num">${brl0(totalPmt)}<small>/mês</small></strong>
-        <p>${renda ? `Renda líquida informada: <b class="num">${brl0(renda)}</b> por mês. ` : ''} Sobra real de ${S.month ? esc(monthLabel(S.month)) : 'o mês'} nos dados importados: <b class="num ${sobra < 0 ? 'neg' : ''}">${brl0(sobra)}</b>.</p>
+        <p>${renda ? `Renda líquida informada: <b class="num">${brl0(renda)}</b> por mês. ` : ''} Receitas menos despesas de ${S.month ? esc(monthLabel(S.month)) : 'o mês'} nos dados importados: <b class="num ${sobra < 0 ? 'neg' : ''}">${brl0(sobra)}</b>.</p>
         ${renda && totalPmt > renda ? '<p class="alert">O valor passa da renda inteira do casal. Do jeito que estão, as metas não fecham: alguma precisa de prazo maior ou valor menor.</p>' : totalPmt > sobra ? '<p class="alert">Passa da sobra do mês. Algo precisa ceder: prazo, valor ou gasto.</p>' : ''}
       </section>
       <section class="card">
@@ -935,6 +943,7 @@
       if (t.dataset.goperson) { openAccount(t.dataset.goperson); return; }
       if (t.dataset.tab) { S.tab = t.dataset.tab; render(); window.scrollTo(0, 0); return; }
       if (t.dataset.filter) { S.txFilter = t.dataset.filter; renderList(); return; }
+      if (t.dataset.goaccounts) { const ha = $('#home-accounts'); if (ha) ha.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       if (t.dataset.golist) { S.txFilter = t.dataset.golist; S.search = ''; const se = $('#tx-search'); if (se) se.value = ''; S.tab = 'lanc'; render(); window.scrollTo(0, 0); return; }
       if (t.dataset.tx) { openTx(t.dataset.tx); return; }
     });
