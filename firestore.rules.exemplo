@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Troque EMAIL_1 e EMAIL_2 pelos e-mails reais (em minúsculas) no console do Firebase.
+    // Não salve os e-mails neste arquivo: o repositório é público.
+    match /{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.token.email in ['EMAIL_1', 'EMAIL_2'];
+    }
+  }
+}
