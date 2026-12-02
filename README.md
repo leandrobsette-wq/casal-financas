@@ -1,4 +1,4 @@
-# Caixa do Casal — app de finanças (PWA)
+# Casal Finanças — app de finanças (PWA)
 
 App instalável para o casal controlar gastos, receitas e metas a partir dos extratos e faturas em PDF.
 

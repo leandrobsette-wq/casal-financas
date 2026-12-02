@@ -1,4 +1,4 @@
-# Caixa do Casal — instruções para o Claude
+# Casal Finanças — instruções para o Claude
 
 PWA publicado pelo GitHub Pages. Repositório PÚBLICO: nunca commitar dados financeiros, PDFs, nomes completos, e-mails, CPFs ou metas.
 Esses dados vivem no Firestore (`config/app`, `tx`, `rules`, `accounts`, `meta/months`).

@@ -1,6 +1,6 @@
-// Caixa do Casal: guarda o app no celular para abrir rápido e funcionar sem internet.
+// Casal Finanças: guarda o app no celular para abrir rápido e funcionar sem internet.
 // Os dados financeiros NÃO passam por aqui: ficam no Firebase (com cache próprio do Firestore).
-const VERSAO = "caixa-v1";
+const VERSAO = "casal-financas-v1";
 const ARQUIVOS = [
   "./", "./index.html", "./manifest.webmanifest", "./app.js", "./parsers.js", "./extract.js", "./firebase-config.js",
   "./lib/pdf.min.js", "./lib/pdf.worker.min.js",

@@ -1,4 +1,4 @@
-/* Caixa do Casal — lógica do app (v1) */
+/* Casal Finanças — lógica do app (v1) */
 (function () {
   'use strict';
   const Fin = window.Fin;
