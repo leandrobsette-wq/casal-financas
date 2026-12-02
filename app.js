@@ -29,12 +29,13 @@
     { id: 'compras', name: 'Compras', kind: 'despesa', hue: 300, cats: [['compras-online', 'Compras online'], ['eletronicos', 'Eletrônicos'], ['casa-utilidades', 'Utilidades para casa'], ['presentes', 'Presentes']] },
     { id: 'servicos', name: 'Contas e assinaturas', kind: 'despesa', hue: 200, cats: [['celular', 'Celular'], ['software', 'Apps, software e IA']] },
     { id: 'financeiro', name: 'Impostos e encargos', kind: 'despesa', hue: 5, cats: [['tarifas', 'Juros, IOF e tarifas'], ['impostos', 'Impostos e taxas'], ['seguros', 'Seguros']] },
+    { id: 'compromissos', name: 'Empréstimos e consórcios', kind: 'despesa', hue: 15, cats: [['consorcio', 'Consórcio'], ['emprestimos', 'Empréstimos e financiamentos']] },
     { id: 'familia', name: 'Família e doações', kind: 'despesa', hue: 45, cats: [['ajuda-familia', 'Ajuda a familiares'], ['doacoes', 'Doações']] },
     { id: 'outros', name: 'Outras despesas', kind: 'despesa', hue: 220, cats: [['outros', 'Outros gastos'], ['estorno', 'Estornos e créditos']] },
-    { id: 'trabalho', name: 'Renda do trabalho', kind: 'receita', hue: 145, cats: [['salario', 'Salário'], ['beneficios', '13º, férias e bônus'], ['extra', 'Renda extra']] },
+    { id: 'trabalho', name: 'Renda do trabalho', kind: 'receita', hue: 145, cats: [['salario', 'Salário'], ['decimo', '13º salário'], ['beneficios', 'Férias e bônus'], ['servicos', 'Serviços prestados'], ['extra', 'Renda extra']] },
     { id: 'rendimentos', name: 'Rendimentos', kind: 'receita', hue: 160, cats: [['rendimentos', 'Rendimento de aplicações'], ['cashback', 'Cashback']] },
     { id: 'outras-rec', name: 'Outras receitas', kind: 'receita', hue: 130, cats: [['reembolsos', 'Reembolsos e divisão de conta'], ['presentes-rec', 'Presentes recebidos'], ['outras-rec', 'Outras receitas']] },
-    { id: 'patrimonio', name: 'Patrimônio', kind: 'guardar', hue: 230, cats: [['aporte', 'Aplicação ou reserva'], ['consorcio', 'Consórcio']] },
+    { id: 'patrimonio', name: 'Patrimônio', kind: 'guardar', hue: 230, cats: [['aporte', 'Aplicação ou reserva']] },
     { id: 'transferencias', name: 'Transferências', kind: 'transf', hue: 220, cats: [['entre-contas', 'Entre contas do casal'], ['pag-fatura', 'Pagamento de fatura']] }
   ];
   const CAT = {};
@@ -217,7 +218,7 @@
       if (!k) { t.semcat += tx.amount; t.semcatN++; continue; }
       if (k === 'rendaplic') { t.rendaplic += tx.amount; continue; }
       if (k === 'transf' && accOf(tx).type === 'aplicacao') t.paraInvest += tx.amount;
-      if (tx.cat === 'beneficios') t.extra += tx.amount;
+      if (tx.cat === 'beneficios' || tx.cat === 'decimo') t.extra += tx.amount;
       if (k === 'fora') { t.fora += -tx.amount; continue; }
       if (k === 'despesa') t.despesa += -tx.amount;
       else if (k === 'receita') t.receita += tx.amount;
@@ -329,7 +330,7 @@
       </div>
       <div class="tx-side">
         <div class="tx-amt num ${tx.amount > 0 ? 'pos' : ''} ${k === 'transf' ? 'muted' : ''}">${brl(tx.amount)}</div>
-        ${pend && c ? `<button class="ok-btn" data-confirm="${esc(tx.id)}" type="button" aria-label="Confirmar ${esc(c.name)}">Confirmar</button>` : ''}
+        ${pend && c && catAllowed(tx.cat, tx.amount) ? `<button class="ok-btn" data-confirm="${esc(tx.id)}" type="button" aria-label="Confirmar ${esc(c.name)}">Confirmar</button>` : ''}
       </div>
     </div>`;
   }
@@ -510,12 +511,21 @@
     setTimeout(() => { sh.hidden = true; $('#sheet-body').innerHTML = ''; }, 180);
   }
 
+  // Saída só aceita despesa, investimento ou transferência; entrada só aceita receita, transferência ou estorno.
+  function catAllowed(cat, amount) {
+    const c = CAT[cat]; if (!c) return false;
+    const k = c.group.kind;
+    if (amount < 0) return (k === 'despesa' && cat !== 'estorno') || k === 'guardar' || k === 'transf';
+    return k === 'receita' || k === 'transf' || cat === 'estorno';
+  }
   function catPickerHTML(selected, kindHint) {
-    const order = kindHint === 'receita' ? ['receita', 'despesa', 'guardar', 'transf'] : ['despesa', 'receita', 'guardar', 'transf'];
-    const gs = GROUPS.slice().sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+    const sign = kindHint === 'receita' ? 1 : -1;
+    const order = sign > 0 ? ['receita', 'transf', 'despesa', 'guardar'] : ['despesa', 'guardar', 'transf', 'receita'];
+    const gs = GROUPS.slice().sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+      .map(g => ({ g, cats: g.cats.filter(([id]) => catAllowed(id, sign)) })).filter(x => x.cats.length);
     return `<input id="cat-search" class="search" type="search" placeholder="Buscar categoria" autocomplete="off">
-      <div class="picker">${gs.map(g => `<div class="pk-group" data-g="${g.id}"><div class="pk-title">${esc(g.name)} <span>${KIND_LABEL[g.kind]}</span></div>
-        <div class="pk-cats">${g.cats.map(([id, name]) => `<button type="button" class="pk ${id === selected ? 'sel' : ''}" data-cat="${id}" style="--h:${g.hue}">${esc(name)}</button>`).join('')}</div></div>`).join('')}</div>`;
+      <div class="picker">${gs.map(({ g, cats }) => `<div class="pk-group" data-g="${g.id}"><div class="pk-title">${esc(g.name)} <span>${KIND_LABEL[g.kind]}</span></div>
+        <div class="pk-cats">${cats.map(([id, name]) => `<button type="button" class="pk ${id === selected ? 'sel' : ''}" data-cat="${id}" style="--h:${g.hue}">${esc(name)}</button>`).join('')}</div></div>`).join('')}</div>`;
   }
   function wirePicker(body, onPick) {
     body.querySelectorAll('[data-cat]').forEach(b => b.addEventListener('click', () => onPick(b.dataset.cat)));
@@ -564,6 +574,7 @@
 
   async function confirmTx(tx, cat, alsoSimilar) {
     const by = S.me || null;
+    if (!catAllowed(cat, tx.amount)) { toast(tx.amount < 0 ? 'Saída não pode ter categoria de receita. Escolha outra.' : 'Entrada não pode ter categoria de despesa. Escolha outra.'); return; }
     try {
       const patchMain = { cat, status: 'ok', why: 'Confirmado', by, at: Date.now() };
       let partnerMsg = '';
@@ -730,6 +741,7 @@
           seen[base] = (seen[base] || 0) + 1;
           const id = Fin.hash(base + '|' + seen[base]);
           const s = Fin.suggest(t, { people: PEOPLE, rules });
+          if (s.cat && !catAllowed(s.cat, t.amount)) { s.cat = null; s.why = ''; }
           return {
             id, account: accId, owner, date: t.date, month: t.month, desc: t.desc, counterpart: t.counterpart || '',
             kindLabel: t.kindLabel || '', amount: t.amount, parcela: t.parcela || null, card: t.card || null,
@@ -789,17 +801,20 @@
         <label>Conta<select id="m-acc">${accOpts}<option value="dinheiro-${esc(S.me || 'casal')}">Dinheiro · ${esc(OWNERS[S.me || 'casal'] || 'Conjunta')}</option></select></label>
         <label>Data<input id="m-date" type="date" value="${today()}"></label>
         <div class="pk-h">Categoria: <b id="m-cat">escolha abaixo</b></div>
-        ${catPickerHTML(null, 'despesa')}
+        <div id="m-picker">${catPickerHTML(null, 'despesa')}</div>
         <button type="submit" class="btn primary wide" id="m-save">Salvar</button>
       </form>`, body => {
+      const pickBox = $('#m-picker', body);
+      const wireManual = () => wirePicker(pickBox, c => {
+        cat = c; $('#m-cat', body).textContent = CAT[c].name;
+        pickBox.querySelectorAll('[data-cat]').forEach(b => b.classList.toggle('sel', b.dataset.cat === c));
+      });
+      wireManual();
       body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => {
         kind = b.dataset.kind; body.querySelectorAll('[data-kind]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        if (cat && !catAllowed(cat, kind === 'despesa' ? -1 : 1)) { cat = null; $('#m-cat', body).textContent = 'escolha abaixo'; }
+        pickBox.innerHTML = catPickerHTML(cat, kind); wireManual();
       }));
-      wirePicker(body, c => {
-        cat = c; $('#m-cat', body).textContent = CAT[c].name;
-        body.querySelectorAll('[data-cat]').forEach(b => b.classList.toggle('sel', b.dataset.cat === c));
-        if (CAT[c].group.kind === 'receita') { kind = 'receita'; body.querySelectorAll('[data-kind]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.kind === 'receita'))); }
-      });
       $('#manual', body).addEventListener('submit', async e => {
         e.preventDefault();
         const v = Fin.money(String($('#m-val', body).value).trim().replace(/^R\$\s*/, '').replace(/^(\d+)$/, '$1,00').replace(/^(\d+)[.,](\d)$/, '$1,$20'));
