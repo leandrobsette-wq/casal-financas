@@ -283,7 +283,7 @@
     [/SAL[AÁ]RIO|PROVENTOS|FOLHA/, 'salario'],
     [/RENDIMENTO/, 'rendimentos'],
     [/CASHBACK/, 'cashback'],
-    [/CRED COMPRA|ESTORNO|CREDITO DE COMPRA/, 'estorno'],
+    [/CRED COMPRA|ESTORNO|CREDITO DE COMPRA|DEVOLVID/, 'estorno'],
     [/ROTATIVO|IOF|JUROS|ENCARGO|TARIFA|ANUIDADE/, 'tarifas'],
     [/CONSORCIO/, 'consorcio'],
     [/SUPER |SUPERMERC|MART\b|EMPORIO|ATACAD|HORTIFRUTI|SACOLAO|ASSAI|CARREFOUR/, 'mercado'],

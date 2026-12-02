@@ -170,6 +170,18 @@
 
   function rulesMap() { const m = {}; for (const r of Object.values(S.rules)) m[r.key] = r.cat; return m; }
   function accOf(tx) { return S.accounts[tx.account] || { name: tx.account, owner: 'casal', type: 'corrente' }; }
+  // Duas contas com o mesmo nome (ex.: Inter do Leandro e Inter da Fernanda): acrescenta o dono
+  function accName(a) {
+    if (!a) return '';
+    const twin = Object.values(S.accounts).some(o => o.id !== a.id && o.name === a.name);
+    return twin && OWNERS[a.owner] ? a.name + ' ' + OWNERS[a.owner] : a.name;
+  }
+  // Compras do cartão entram no mês da fatura: na lista, aparecem no dia do vencimento, não no da compra
+  function listDate(tx) {
+    const a = accOf(tx);
+    if (a.type === 'cartao' && a.statements && a.statements[tx.month]) return a.statements[tx.month].to;
+    return tx.date;
+  }
   function accSelOn() { return S.accSel.filter(id => S.accounts[id]); }
   function accVisible(a) { const sel = accSelOn(); return (S.person === 'casal' || a.owner === S.person) && (!sel.length || sel.includes(a.id)); }
   function visible(tx) { const sel = accSelOn(); return (S.person === 'casal' || accOf(tx).owner === S.person) && (!sel.length || sel.includes(tx.account)); }
@@ -197,13 +209,15 @@
     return k;
   }
   function totals(list) {
-    const t = { receita: 0, despesa: 0, guardar: 0, transf: 0, rendaplic: 0, fora: 0, semcat: 0, semcatN: 0, pend: 0, byCat: {}, byGroup: {} };
+    const t = { receita: 0, despesa: 0, guardar: 0, transf: 0, rendaplic: 0, fora: 0, extra: 0, paraInvest: 0, semcat: 0, semcatN: 0, pend: 0, byCat: {}, byGroup: {} };
     for (const tx of list) {
       if (!visible(tx)) continue;
       if (tx.status === 'pendente') t.pend++;
       const k = countAs(tx);
       if (!k) { t.semcat += tx.amount; t.semcatN++; continue; }
       if (k === 'rendaplic') { t.rendaplic += tx.amount; continue; }
+      if (k === 'transf' && accOf(tx).type === 'aplicacao') t.paraInvest += tx.amount;
+      if (tx.cat === 'beneficios') t.extra += tx.amount;
       if (k === 'fora') { t.fora += -tx.amount; continue; }
       if (k === 'despesa') t.despesa += -tx.amount;
       else if (k === 'receita') t.receita += tx.amount;
@@ -255,9 +269,9 @@
     for (const set of Object.values(seenD)) if (set.size > 1) dupN += set.size - 1;
     el.innerHTML = `
       <div class="kpis">
-        <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">Ver lançamentos</span></button>
+        <button type="button" class="kpi" data-golist="receita"><span class="lbl">Receitas</span><strong class="pos num">${brl(t.receita)}</strong><span class="kpi-go">${t.extra ? 'inclui ' + brl(t.extra) + ' de 13º/bônus' : 'Ver lançamentos'}</span></button>
         <button type="button" class="kpi" data-golist="despesa"><span class="lbl">Despesas</span><strong class="neg num">${brl(t.despesa)}</strong><span class="kpi-go">Ver lançamentos</span></button>
-        <button type="button" class="kpi" data-golist="sobra"><span class="lbl">Sobra do mês</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">Receitas menos despesas</span></button>
+        <button type="button" class="kpi" data-golist="sobra"><span class="lbl">Sobra do mês</span><strong class="num ${saldo >= 0 ? 'pos' : 'neg'}">${brl(saldo)}</strong><span class="kpi-go">${t.paraInvest > 0 ? 'entrou no investimento: ' + brl(t.paraInvest) : 'Receitas menos despesas'}</span></button>
         <button type="button" class="kpi" data-golist="guardar"><span class="lbl">Investimento</span><strong class="num">${brl(invSaldo)}</strong><span class="kpi-go">Saldo aplicado${t.rendaplic ? ' · rendeu ' + brl(t.rendaplic) : ''}${t.guardar ? ' · aportes ' + brl(t.guardar) : ''}</span></button>
       </div>
       ${dupN ? `<p class="note warn">Atenção: ${dupN} lançamento(s) parecem repetidos (mesma conta, data, valor e descrição). Pode ser legítimo, como duas compras iguais no mesmo dia, mas confira em Lançamentos.</p>` : ''}
@@ -287,7 +301,7 @@
           <ul class="acc-list">${Object.keys(ACC_TYPES).map(tp => {
             const list = mine.filter(a => a.type === tp);
             if (!list.length) return '';
-            return list.map(a => `<li><span class="acc-type">${esc(ACC_TYPES[tp])}</span><span class="acc-name">${esc(a.name)}</span><span class="num ${a.balance < 0 ? 'neg' : ''}">${a.balance == null ? '—' : brl(a.balance)}</span></li>`).join('');
+            return list.map(a => `<li><span class="acc-type">${esc(ACC_TYPES[tp])}</span><span class="acc-name">${esc(accName(a))}</span><span class="num ${a.balance < 0 ? 'neg' : ''}">${a.balance == null ? '—' : brl(a.balance)}</span></li>`).join('');
           }).join('')}</ul>
           ${mine.some(a => a.balanceDate) ? `<div class="owner-foot">Saldo do último extrato importado</div>` : ''}
         </button>`;
@@ -310,7 +324,7 @@
     return `<div class="tx ${pend ? 'is-pend' : ''}" data-tx="${esc(tx.id)}" role="button" tabindex="0">
       <div class="tx-main">
         <div class="tx-desc">${esc(tx.counterpart || tx.desc)}</div>
-        <div class="tx-meta">${esc(dayLabel(tx.date))} · ${esc(a.name)} · ${esc(OWNERS[a.owner] || '')}${tx.parcela ? ' · parcela ' + esc(tx.parcela) : ''}</div>
+        <div class="tx-meta">${a.type === 'cartao' ? 'compra em ' : ''}${esc(dayLabel(tx.date))}${a.type === 'cartao' && tx.date.slice(0, 7) !== tx.month ? ' de ' + tx.date.slice(0, 4) : ''} · ${esc(accName(a))} · ${esc(OWNERS[a.owner] || '')}${tx.parcela ? ' · parcela ' + esc(tx.parcela) : ''}</div>
         <div class="tx-cat">${c ? `<span class="chip ${k}" style="--h:${c.group.hue}">${esc(c.name)}</span>` : '<span class="chip none">Sem categoria</span>'}${pend && c ? '<span class="sug">sugerida</span>' : ''}</div>
       </div>
       <div class="tx-side">
@@ -333,7 +347,7 @@
       if (f === 'pendente' && tx.status !== 'pendente') return false;
       if (q && !Fin.semAcento(tx.desc + ' ' + (catOf(tx) ? catOf(tx).name : '')).toLowerCase().includes(q)) return false;
       return true;
-    }).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    }).sort((a, b) => { const x = listDate(a), y = listDate(b); return x < y ? 1 : x > y ? -1 : 0; });
     const el = $('#list');
     if (!list.length) { el.innerHTML = '<p class="empty">Nenhum lançamento com esse filtro.</p>'; return; }
     const LBL = { todas: 'Todos os lançamentos', despesa: 'Despesas', receita: 'Receitas', sobra: 'Receitas menos despesas', guardar: 'Investimento: aportes e rendimento', outros: 'Transferências (não contam)', pendente: 'A conferir' };
@@ -342,7 +356,9 @@
       <button type="button" class="linkish" id="copy-list">Copiar esta lista (para conferir ou mandar ao Claude)</button>`, lastD = null;
     S.lastList = list;
     for (const tx of list) {
-      if (tx.date !== lastD) { html += `<h3 class="day">${esc(dayLabel(tx.date))}</h3>`; lastD = tx.date; }
+      const ld = listDate(tx);
+      const head = ld !== tx.date ? 'Fatura ' + accName(accOf(tx)) + ' · vence ' + dayLabel(ld) : dayLabel(ld);
+      if (head !== lastD) { html += `<h3 class="day">${esc(head)}</h3>`; lastD = head; }
       html += txRow(tx);
     }
     el.innerHTML = html;
@@ -410,13 +426,13 @@
     const d = s2 => s2.split('-').reverse().join('/');
     $('#recon').innerHTML = `<div class="sec-head"><h2>Conferência com os extratos</h2><span class="${rows.every(r => r.ok) ? 'okmark' : 'alert'}">${rows.every(r => r.ok) ? 'Tudo bate' : 'Há diferença'}</span></div>
       ${rows.map(r => r.kind === 'cartao' ? `<div class="recon ${r.ok ? '' : 'bad'}">
-          <div class="recon-head"><b>${esc(r.a.name)}</b><span>${r.ok ? '✓ bate' : '✗ não bate'}</span></div>
+          <div class="recon-head"><b>${esc(accName(r.a))}</b><span>${r.ok ? '✓ bate' : '✗ não bate'}</span></div>
           <div class="recon-sub">Fatura com vencimento em ${d(r.st.to)} · ${r.n} lançamentos</div>
           <ul class="plain"><li><span>Compras e encargos menos créditos, no app</span><span class="num">${brl(r.got)}</span></li>
           <li><span>Total da fatura no PDF</span><span class="num">${brl(r.st.closing)}</span></li>
           ${r.ok ? '' : `<li class="neg"><span>Diferença</span><span class="num">${brl(r.got - r.st.closing)}</span></li>`}</ul></div>`
         : `<div class="recon ${r.ok ? '' : 'bad'}">
-          <div class="recon-head"><b>${esc(r.a.name)}</b><span>${r.ok ? '✓ bate' : '✗ não bate'}</span></div>
+          <div class="recon-head"><b>${esc(accName(r.a))}</b><span>${r.ok ? '✓ bate' : '✗ não bate'}</span></div>
           <div class="recon-sub">Extrato de ${d(r.st.from)} a ${d(r.st.to)} · ${r.n} lançamentos</div>
           <ul class="plain"><li><span>Saldo inicial (extrato)</span><span class="num">${brl(r.st.opening)}</span></li>
           <li><span>+ Entradas no app</span><span class="num pos">${brl(r.ent)}</span></li>
@@ -579,7 +595,7 @@
     openSheet(`
       <div class="sheet-head">
         <div><div class="tx-desc lg">${esc(tx.counterpart || tx.desc)}</div>
-        <div class="tx-meta">${esc(dayLabel(tx.date))} · ${esc(a.name)} (${esc(ACC_TYPES[a.type] || '')}) · ${esc(OWNERS[a.owner] || '')}</div>
+        <div class="tx-meta">${esc(dayLabel(tx.date))} · ${esc(accName(a))} (${esc(ACC_TYPES[a.type] || '')}) · ${esc(OWNERS[a.owner] || '')}</div>
         <div class="tx-meta">${esc(tx.desc)}</div></div>
         <div class="tx-amt lg num ${tx.amount > 0 ? 'pos' : ''}">${brl(tx.amount)}</div>
       </div>
@@ -763,7 +779,7 @@
   function openManual() {
     let kind = 'despesa', cat = null;
     const accs = Object.values(S.accounts);
-    const accOpts = accs.map(a => `<option value="${esc(a.id)}">${esc(a.name)} · ${esc(OWNERS[a.owner])}</option>`).join('');
+    const accOpts = accs.map(a => `<option value="${esc(a.id)}">${esc(accName(a))} · ${esc(OWNERS[a.owner])}</option>`).join('');
     openSheet(`
       <h2 class="sheet-title">Novo lançamento</h2>
       <form id="manual" class="form" novalidate>
@@ -861,7 +877,7 @@
 
   function copyList() {
     const list = S.lastList || [];
-    const lines = list.map(tx => [tx.date.split('-').reverse().join('/'), accOf(tx).name, (tx.amount / 100).toFixed(2).replace('.', ','),
+    const lines = list.map(tx => [tx.date.split('-').reverse().join('/'), accName(accOf(tx)), (tx.amount / 100).toFixed(2).replace('.', ','),
       catOf(tx) ? catOf(tx).name : 'Sem categoria', tx.status === 'ok' ? 'confirmado' : 'sugerido', tx.desc, tx.id].join(' | '));
     const txt = `${S.month} · ${list.length} lançamentos\n` + lines.join('\n');
     const done = () => toast('Lista copiada');
@@ -878,7 +894,7 @@
     openSheet(`<h2 class="sheet-title">Ver quais contas</h2>
       <p class="note">Vale para o Início, os Lançamentos e o Resumo. Sem nenhuma marcada, mostra todas.</p>
       <div class="acc-checks">${accs.map(a => `<label class="check"><input type="checkbox" value="${esc(a.id)}" ${sel.includes(a.id) ? 'checked' : ''}>
-        <span><b>${esc(a.name)}</b><br><small class="muted">${esc(ACC_TYPES[a.type] || '')} · ${esc(OWNERS[a.owner] || '')}</small></span></label>`).join('')}</div>
+        <span><b>${esc(accName(a))}</b><br><small class="muted">${esc(ACC_TYPES[a.type] || '')} · ${esc(OWNERS[a.owner] || '')}</small></span></label>`).join('')}</div>
       <button type="button" class="btn primary wide" id="acc-apply">Aplicar</button>
       <button type="button" class="btn wide" id="acc-all">Mostrar todas as contas</button>`, body => {
       const save = ids => { S.accSel = ids; ls.set('accSel', ids); closeSheet(); render(); };
